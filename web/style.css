@@ -82,14 +82,9 @@ input[type="password"] { font-family: "mask", var(--mono); letter-spacing: 0.08e
 .narrow .mark, .gate-main .mark { --ux: 7px; --uy: 6px; font-size: 56px; }
 .narrow .mark { margin-bottom: 40px; }
 
-#boot-steps { display: grid; gap: 14px; margin: 0; padding: 0; list-style: none; font-size: 18px; }
-#boot-steps li { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; gap: 16px; align-items: center; color: var(--faint); }
-#boot-steps i { width: 10px; height: 10px; background: currentColor; }
-#boot-steps .done { color: var(--dim); }
-#boot-steps .done::after { content: "ok"; color: var(--hi); }
-#boot-steps .active { color: var(--hi); }
-#boot-steps .active i { background: var(--red); animation: cursor 1s steps(1) infinite; }
-#boot-steps .active::after { content: "..."; color: var(--dim); }
+#boot-bar { width: min(240px, 100%); height: 2px; background: #303841; border-radius: 1px; overflow: hidden; }
+#boot-bar i { display: block; width: 25%; height: 100%; background: var(--hi); transition: width 300ms ease; }
+#boot-text { margin: 12px 0 0; font-size: var(--small); color: var(--dim); }
 
 #gate { display: grid; grid-template-columns: minmax(0, 400px) minmax(0, 1fr); align-items: center; gap: 96px; min-height: 100vh; padding: 48px var(--inset); }
 .gate-main { min-width: 0; }
@@ -368,7 +363,8 @@ body.busy .btn { pointer-events: none; opacity: 0.5; }
 @media (hover: none) { .acc-tools { position: static; margin: 2px 0 0 -12px; opacity: 1; background: none; } }
 
 @media (prefers-reduced-motion: reduce) {
-  .cursor, #boot-steps .active i { animation: none; }
+  .cursor { animation: none; }
+  #boot-bar i { transition: none; }
   body.busy .top::after { animation: none; width: 100%; }
 }
 
@@ -387,7 +383,6 @@ body.busy .btn { pointer-events: none; opacity: 0.5; }
 
 @media (max-width: 640px) {
   .narrow .mark, .gate-main .mark { --ux: 5px; --uy: 4px; font-size: 38px; }
-  #boot-steps { font-size: 15px; }
   #demo { --cell: 20px; }
   #demo .lane { flex-direction: column; align-items: center; gap: 24px; }
   .chip { display: none; }

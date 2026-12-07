@@ -213,9 +213,7 @@ const BOOT_STEPS = ["crypto library", "vault engine"];
 let bootDone = 0;
 
 function bootStep() {
-  const next = BOOT_STEPS[bootDone++];
-  if (next) return bootLine(next);
-  $("boot-steps").querySelectorAll(".active").forEach((line) => { line.className = "done"; });
+  bootLine(BOOT_STEPS[bootDone++] || "ready");
 }
 
 function makeSelect(root, onChange) {
@@ -500,12 +498,11 @@ function revealGate() {
   $("gate").hidden = false;
 }
 
+let bootAt = 1;
+
 function bootLine(text) {
-  const list = $("boot-steps");
-  list.querySelectorAll(".active").forEach((line) => { line.className = "done"; });
-  const line = element("li", "active", text);
-  line.prepend(element("i"));
-  list.append(line);
+  $("boot-text").textContent = text;
+  $("boot-bar").firstElementChild.style.width = Math.min(100, (++bootAt / 5) * 100) + "%";
 }
 
 function showGate() {
