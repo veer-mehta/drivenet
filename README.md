@@ -1,27 +1,28 @@
 # drivenet
 
-Splits files into encrypted blocks and spreads them across several Google Drive accounts, so you can use their combined storage as one private drive. It runs as a website and as a command line tool, and both read and write the same vault, so either one can open anything the other stored.
+Splits files into encrypted blocks and spreads them across several Google Drive accounts, so their combined storage works as one private drive. It runs as a website and as a command line tool that share the same vault.
 
-## How it works
+![drivenet](docs/screenshot.png)
 
-- Files are split into blocks (5 MB by default) and encrypted with AES-256-GCM before they leave your machine. Each file has its own key, and every block is authenticated against its file and position, so a tampered, swapped or reordered block is rejected.
-- Each upload lets you choose whether to encrypt and which drives to use. Blocks are spread across the drives you pick, so one drive keeps a file whole on that drive and a group shares it. A file stored without encryption is readable by anyone with access to those Google accounts, is marked as not encrypted in the file list, and still has every block checked with SHA-256.
-- Removing a drive that still holds data offers to move its blocks to the remaining drives first. Blocks are copied as they are, files pinned to a group stay inside that group where possible, and an interrupted move continues when you run it again.
-- Files and folders can be renamed, moved between folders by dragging or from a picker, and moved to a different set of drives at any time. Renames and folder moves only change the index. Moving to other drives copies the blocks that are not already on a chosen drive and then deletes the old ones.
-- An unfinished upload is journaled in the vault. If it stops for any reason, upload the same file again and it continues from the last saved block.
-- Deletes are journaled too, and a clean up action removes blocks on your drives that no file refers to.
-- Blocks are spread round-robin across your Google accounts and stored in each account's hidden app data folder.
-- A small encrypted vault holds the account list and the file index. A copy lives in every account, so losing one account does not lose the index.
-- The vault is locked with your password (Scrypt), and the password cannot be changed. Your files are encrypted with a random master key that the vault stores wrapped by that password.
-- The password is asked once per device and is never stored, sent or read by anything. Signing in with Google alone does not open your files. After the first unlock the vault key is kept on that device, wrapped by a non-extractable WebCrypto key in IndexedDB, for the time you pick in the settings (this tab, 1, 7 or 30 days, or off), so refreshes, new tabs and restarts show a continue with google button instead of a password box. Lock and logout clear it, and a new device or browser asks for the password again. The Google token lasts an hour and is refreshed on your clicks while you use the app.
-- Only one session can open the vault at a time. A session keeps a short lease on it and releases it when you lock or quit.
-- The website runs entirely in your browser. Python runs inside the page, and the only servers it talks to are Google's.
+## Features
+
+- Files are split into blocks (5 MB by default) and encrypted with AES-256-GCM before they leave your machine. Each file has its own key, and every block is authenticated against its file and position.
+- Each upload chooses whether to encrypt and which drives to use. One drive keeps a file whole, a group shares it. Unencrypted files are marked in the list and still have every block checked with SHA-256.
+- Rename files and folders, move them between folders by dragging or from a picker, and move them to a different set of drives at any time. Renames and folder moves only change the index. A drive move copies the blocks that are not already on a chosen drive, then deletes the old ones.
+- Removing a drive that holds data offers to move its blocks to the remaining drives first. Files pinned to a group stay inside that group where possible, and an interrupted move continues when you run it again.
+- Unfinished uploads are journaled in the vault and continue from the last saved block when you upload the same file again.
+- Deletes are journaled too, and a clean up action removes blocks that no file refers to.
+- A small encrypted vault holds the account list and the file index. A copy lives in every account.
+- The vault is locked with your password (scrypt). The password cannot be changed. Files are encrypted with a random master key that the vault stores wrapped by that password.
+- The password is asked once per device and never stored or sent. After the first unlock the vault key stays on the device, wrapped by a non-extractable WebCrypto key in IndexedDB, for the time you pick in the settings (this tab, 1, 7 or 30 days, or off).
+- One session opens the vault at a time. It holds a short lease and releases it when you lock or quit.
+- The website runs in your browser. Python runs inside the page, and the only servers it talks to are Google's.
 
 ## Setup
 
-Both programs sign in with the same Google client ID. Create one in the Google Cloud console:
+Both programs sign in with the same Google client ID.
 
-1. Create a project and enable the Google Drive API.
+1. Create a Google Cloud project and enable the Google Drive API.
 2. On the OAuth consent screen choose External, add yourself as a test user, and add the scope `https://www.googleapis.com/auth/drive.appdata`.
 3. Create an OAuth client ID of type Web application.
 4. Add these authorized JavaScript origins:
@@ -39,7 +40,9 @@ pip install -r requirements.txt
 python dev_server.py
 ```
 
-Open `http://localhost:8000`, sign in with Google and unlock or create your vault. To host it yourself, serve the `web/` folder, provide a `config.js` that sets `window.APP_CONFIG = { clientId: "..." }`, and send the security headers listed at the top of `dev_server.py`.
+Open `http://localhost:8000`, sign in with Google and unlock or create your vault.
+
+To host it, serve the `web/` folder with a `config.js` that sets `window.APP_CONFIG = { clientId: "..." }` and the headers from `web/_headers`. Add the site's origin to the OAuth client's authorized JavaScript origins.
 
 ## Command line
 
@@ -47,7 +50,7 @@ Open `http://localhost:8000`, sign in with Google and unlock or create your vaul
 python main.py
 ```
 
-It opens your browser to sign in with Google, asks for your vault password, then shows a menu:
+It opens your browser to sign in, asks for the vault password, then shows a menu:
 
 ```
 1> accounts        2> view tree        3> upload files      4> upload folder
@@ -55,15 +58,15 @@ It opens your browser to sign in with Google, asks for your vault password, then
 9> search          10> settings        11> quit
 ```
 
-Option 10 opens the settings: block size, transfers per drive and password hardening are stored in the vault, so the website and the command line share them. Remote paths look like `/folder/file.txt`. Each account in the vault signs in once per session, and uploads and downloads use all of them in parallel.
+Settings (block size, transfers per drive, password hardening) are stored in the vault and shared with the website. Remote paths look like `/folder/file.txt`.
 
 ## Layout
 
 ```
-web/            the website
-web/core/       the engine, shared by the website and the command line tool
-main.py         command line menu
-storage_manager.py   connects the command line tool to the engine
-account_manager.py   browser sign-in for the command line tool
-dev_server.py   local web server
+web/                  the website
+web/core/             the engine, shared by the website and the command line tool
+main.py               command line menu
+storage_manager.py    connects the command line tool to the engine
+account_manager.py    browser sign-in for the command line tool
+dev_server.py         local web server
 ```
