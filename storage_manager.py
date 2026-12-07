@@ -9,7 +9,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "web
 
 from core import fs_tree
 from core.app import App
-from core.engine import LEGACY_BLOCK_SIZE, StorageError
+from core.engine import StorageError
 from core.vault import VaultError, VaultLocked, VaultNotFound, WrongPassword
 
 HEARTBEAT_SECONDS = 30
@@ -89,7 +89,7 @@ class Session:
             for index, name in enumerate(names):
                 child = node["children"][name]
                 last = index == len(names) - 1
-                mark = "  (not encrypted)" if child["type"] == "file" and child.get("encrypted") is False else ""
+                mark = "  (not encrypted)" if child["type"] == "file" and child.get("cipher") == "plain1" else ""
                 lines.append(prefix + ("└── " if last else "├── ") + name + ("/" if child["type"] == "dir" else "") + mark)
                 if child["type"] == "dir":
                     walk(child, prefix + ("    " if last else "│   "))
@@ -137,8 +137,8 @@ class Session:
         node = fs_tree.get_node(self.app.vault.fs, fs_tree.normalize(remote_path))
         if node is None or node.get("type") != "file":
             raise StorageError(f"not a file: {remote_path}")
-        block_size = node.get("block_size", LEGACY_BLOCK_SIZE)
-        version = str(node.get("fid") or node.get("timestamp"))
+        block_size = node["block_size"]
+        version = node["fid"]
         partial, marker = local_path + ".part", local_path + ".part.id"
         start = 0
         if os.path.exists(partial) and os.path.exists(marker) and open(marker).read() == version:
@@ -188,9 +188,6 @@ class Session:
 
     def remove_account(self, email, migrate=False):
         self._run(self.app.remove_account(email, migrate, _progress_printer("moving")))
-
-    def change_password(self, password):
-        self._run(self.app.change_password(password))
 
     def set_settings(self, values):
         self._run(self.app.set_settings(values))

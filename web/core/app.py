@@ -1,3 +1,4 @@
+import asyncio
 import io
 import re
 import zipfile
@@ -6,6 +7,8 @@ from . import fs_tree, settings as settings_module
 from .drive_rest import DriveApi, FetchTransport, FetchVaultStorage
 from .engine import Engine, StorageError
 from .vault_sync import VaultSync
+
+FOLDER_ZIP_LIMIT = 500 * 1024 * 1024
 
 
 class App:
@@ -44,10 +47,6 @@ class App:
         except Exception:
             pass
 
-    async def open(self, password, accounts):
-        await self.unlock(password, accounts)
-        await self.begin()
-
     def abandon(self):
         self.vault = None
         self.engine = None
@@ -65,37 +64,69 @@ class App:
             self.vault.accounts.append(account)
             await self.sync.save(self.vault)
 
-    async def change_password(self, password):
-        self.vault.change_password(password)
-        stale = await self.sync.save(self.vault)
-        if stale:
-            raise StorageError(
-                f"password changed, but the vault copy in {', '.join(stale)} could not be updated and still "
-                "accepts the old password. connect that account and change the password again"
-            )
-
-    async def remove_account(self, account, migrate=False, progress=None):
+    async def remove_account(self, account, migrate=False, progress=None, discard=False):
         if account not in self.vault.accounts:
             raise StorageError(f"{account} is not in this vault")
         if len(self.vault.accounts) == 1:
             raise StorageError("a vault needs at least one account")
         remaining = [a for a in self.vault.accounts if a != account]
-        await self.engine.sweep()
-        held = self.state()["usage"].get(account, 0)
-        if held and not migrate:
-            raise StorageError(f"{account} still holds {held} blocks. move them to the other drives or delete those files first")
-        if held:
-            await self.engine.migrate(account, remaining, progress)
+        lost, own = [], []
+        if discard:
+            lost, own = self.engine.lose_account(account)
+        else:
             await self.engine.sweep()
-        if any(owner == account for _, owner in self.vault.trash):
-            raise StorageError(f"{account} still has blocks waiting to be deleted. try again in a moment")
+            held = self.state()["usage"].get(account, 0)
+            if held and not migrate:
+                raise StorageError(f"{account} still holds {held} blocks. move them to the other drives or delete those files first")
+            if held:
+                await self.engine.migrate(account, remaining, progress)
+                await self.engine.sweep()
+            if any(owner == account for _, owner in self.vault.trash):
+                raise StorageError(f"{account} still has blocks waiting to be deleted. try again in a moment")
         try:
             await self.sync.storage.delete(account)
         except Exception as error:
-            raise StorageError(f"connect {account} first so its copy of the vault can be removed ({error})") from None
+            if not discard:
+                raise StorageError(f"connect {account} first so its copy of the vault can be removed ({error})") from None
         self.vault.accounts.remove(account)
         self.engine.forget_account(account, remaining)
         await self.sync.save(self.vault)
+        if discard:
+            await self.engine.sweep(own)
+        return lost
+
+    async def relocate(self, paths, targets, progress=None):
+        unknown = set(targets) - set(self.vault.accounts)
+        if not targets or unknown:
+            raise StorageError("choose at least one drive in this vault")
+        chosen = [a for a in self.vault.accounts if a in set(targets)]
+        moved = await self.engine.relocate(paths, chosen, progress)
+        await self.engine.sweep()
+        return moved
+
+    async def rename(self, path, new_name):
+        if not new_name or "/" in new_name:
+            raise StorageError("enter a name without slashes")
+        path = fs_tree.normalize(path)
+        await self.engine.relink([(path, path.rsplit("/", 1)[0] + "/" + new_name)])
+
+    async def move_items(self, paths, folder):
+        folder = fs_tree.normalize(folder)
+        node = fs_tree.get_node(self.vault.fs, folder)
+        if node is None or node.get("type") != "dir":
+            raise StorageError(f"not a folder: {folder}")
+        await self.engine.relink([(path, folder.rstrip("/") + "/" + fs_tree.normalize(path).rsplit("/", 1)[1]) for path in paths])
+
+    async def make_folder(self, path):
+        await self.engine.make_folder(path)
+
+    async def quota(self, accounts):
+        accounts = [a for a in accounts if a in self.vault.accounts]
+        found = await asyncio.gather(*(self.transport.quota(a) for a in accounts), return_exceptions=True)
+        return {a: q for a, q in zip(accounts, found) if not isinstance(q, BaseException)}
+
+    async def verify(self, deep=False, progress=None):
+        return await self.engine.verify(deep, progress)
 
     def state(self):
         fs = self.vault.fs
@@ -164,6 +195,8 @@ class App:
         files = list(fs_tree.iter_files(node, base))
         if not files:
             raise StorageError("the folder is empty")
+        if sum(file.get("size", 0) for _, file in files) > FOLDER_ZIP_LIMIT:
+            raise StorageError("this folder is over 500 MB. download its files one at a time")
         parent = base.rsplit("/", 1)[0]
         buffer = io.BytesIO()
         with zipfile.ZipFile(buffer, "w", zipfile.ZIP_STORED) as archive:

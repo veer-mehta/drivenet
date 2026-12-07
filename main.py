@@ -1,18 +1,14 @@
 import getpass
-import os
 import sys
 
-from dotenv import load_dotenv
-
-from account_manager import AUTH_PORT, CLIENT_ID, AccountManager
+from account_manager import AUTH_PORT, AccountManager
+from dev_server import read_client_id
 from storage_manager import Session, VaultError, VaultLocked, VaultNotFound, WrongPassword
-
-load_dotenv()
 
 MENU = (
     "\n\n1> accounts\t\t2> view tree\t\t3> upload files\t\t4> upload folder\n"
     "5> download file\t6> download folder\t7> delete file\t\t8> delete folder\n"
-    "9> search\t\t10> change password\t11> settings\t\t12> quit\n>> "
+    "9> search\t\t10> settings\t\t11> quit\n>> "
 )
 
 
@@ -201,9 +197,6 @@ def run_command(session, accounts, choice):
         case "9":
             search(session)
         case "10":
-            session.change_password(new_password())
-            print("password changed")
-        case "11":
             settings(session, accounts)
         case _:
             print("invalid option")
@@ -212,7 +205,7 @@ def run_command(session, accounts, choice):
 def repl(session, accounts):
     while True:
         choice = input(MENU).strip()
-        if choice == "12":
+        if choice == "11":
             print("quitting")
             return
         try:
@@ -222,8 +215,8 @@ def repl(session, accounts):
 
 
 def main():
-    client_id = os.getenv("GOOGLE_CLIENT_ID", "").strip()
-    if not CLIENT_ID.match(client_id):
+    client_id = read_client_id()
+    if not client_id:
         print("set GOOGLE_CLIENT_ID in .env to the same google client id the website uses.")
         print(f"then add http://localhost:{AUTH_PORT} as an authorized javascript origin for it in google cloud.")
         sys.exit(1)

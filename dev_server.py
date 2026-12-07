@@ -8,23 +8,9 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 SITE = os.path.join(ROOT, "web")
 CLIENT_ID = re.compile(r"^[A-Za-z0-9._-]+\.apps\.googleusercontent\.com$")
 
-HEADERS = [
-    (
-        "Content-Security-Policy",
-        "default-src 'self'; "
-        "script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net https://accounts.google.com; "
-        "connect-src 'self' https://cdn.jsdelivr.net https://www.googleapis.com "
-        "https://openidconnect.googleapis.com https://accounts.google.com; "
-        "frame-src https://accounts.google.com; "
-        "style-src 'self' https://accounts.google.com; "
-        "img-src 'self' data:; worker-src 'self'; object-src 'none'; base-uri 'none'; "
-        "form-action 'none'; frame-ancestors 'none'",
-    ),
-    ("X-Content-Type-Options", "nosniff"),
-    ("Referrer-Policy", "strict-origin-when-cross-origin"),
-    ("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()"),
-    ("Cache-Control", "no-store"),
-]
+with open(os.path.join(SITE, "_headers"), encoding="utf-8") as headers_file:
+    HEADERS = [tuple(line.strip().split(": ", 1)) for line in headers_file if line[:1].isspace()]
+HEADERS.append(("Cache-Control", "no-store"))
 
 
 def read_client_id():

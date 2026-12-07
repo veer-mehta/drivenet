@@ -101,12 +101,32 @@ async def delete_folder(remote_path):
     await session.delete_folder(remote_path, _progress)
 
 
-async def change_password(password):
-    await session.change_password(password)
+async def remove_account(email, migrate=False, discard=False):
+    return json.dumps(await session.remove_account(email, bool(migrate), _progress, bool(discard)))
 
 
-async def remove_account(email, migrate=False):
-    await session.remove_account(email, bool(migrate), _progress)
+async def relocate(paths_json, targets_json):
+    return await session.relocate(json.loads(paths_json), json.loads(targets_json), _progress)
+
+
+async def rename(path, new_name):
+    await session.rename(path, new_name)
+
+
+async def move_items(paths_json, folder):
+    await session.move_items(json.loads(paths_json), folder)
+
+
+async def make_folder(path):
+    await session.make_folder(path)
+
+
+async def verify(deep=False):
+    return json.dumps(await session.verify(bool(deep), _progress))
+
+
+async def quota(accounts_json):
+    return json.dumps(await session.quota(json.loads(accounts_json)))
 
 
 def search(query, exact, use_regex, filter_type):

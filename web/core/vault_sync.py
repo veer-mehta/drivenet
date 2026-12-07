@@ -100,11 +100,6 @@ class VaultSync:
                 if attempt == 2:
                     raise
 
-    async def open(self, password, accounts):
-        vault = await self.unlock(password, accounts)
-        await self.begin(vault)
-        return vault
-
     async def save(self, vault):
         return await self._commit(vault, self._lease())
 

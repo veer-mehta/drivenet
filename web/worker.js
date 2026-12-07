@@ -1,4 +1,4 @@
-importScripts("https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js");
+importScripts("vendor/pyodide/pyodide.js");
 
 const CORE_FILES = [
   "__init__.py", "fs_tree.py", "transport.py", "engine.py",
@@ -26,22 +26,22 @@ async function fetchText(path) {
   return response.text();
 }
 
-function boot(label) {
-  self.postMessage({ type: "boot", text: label.padEnd(26, ".") + " OK" });
+function boot() {
+  self.postMessage({ type: "boot" });
 }
 
 const ready = (async () => {
-  const pyodide = await loadPyodide();
-  boot("PYTHON RUNTIME");
+  const pyodide = await loadPyodide({ indexURL: "vendor/pyodide/" });
+  boot();
   await pyodide.loadPackage("cryptography");
-  boot("CRYPTO LIBRARY");
+  boot();
   pyodide.FS.mkdir("/home/pyodide/core");
   for (const name of CORE_FILES) {
     pyodide.FS.writeFile(`/home/pyodide/core/${name}`, await fetchText(`core/${name}`));
   }
   pyodide.FS.writeFile("/home/pyodide/bridge.py", await fetchText("bridge.py"));
   pyodide.runPython('import sys; sys.path.insert(0, "/home/pyodide")');
-  boot("DRIVE CORE");
+  boot();
   return pyodide.pyimport("bridge");
 })();
 

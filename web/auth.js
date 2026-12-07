@@ -101,10 +101,20 @@ const Auth = (() => {
     });
   }
 
+  function signInError(code) {
+    const cancelled = code === "popup_closed" || code === "access_denied";
+    const messages = {
+      popup_closed: "the sign-in window was closed",
+      access_denied: "google access was not allowed",
+      popup_failed_to_open: "your browser blocked the sign-in window. allow pop-ups for this site and try again",
+    };
+    return Object.assign(new Error(messages[code] || "google sign-in failed. try again"), { cancelled });
+  }
+
   async function requestGrant(hint, prompt) {
     await loadGoogle();
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("google sign-in timed out")), 20000);
+      const timer = setTimeout(() => reject(new Error("google sign-in timed out")), prompt === "none" ? 20000 : 300000);
       const succeed = (value) => { clearTimeout(timer); resolve(value); };
       const fail = (error) => { clearTimeout(timer); reject(error); };
       const client = google.accounts.oauth2.initTokenClient({
@@ -113,13 +123,13 @@ const Auth = (() => {
         hint,
         prompt,
         callback: (reply) => {
-          if (reply.error) return fail(new Error(reply.error));
+          if (reply.error) return fail(signInError(reply.error));
           if (!reply.scope || !reply.scope.includes("drive.appdata")) {
             return fail(new Error("google did not grant the drive app data permission. sign in again and tick every permission box"));
           }
           succeed({ token: reply.access_token, expiresAt: Date.now() + reply.expires_in * 1000 });
         },
-        error_callback: (err) => fail(new Error(err.type || "sign-in was cancelled")),
+        error_callback: (err) => fail(signInError(err.type)),
       });
       client.requestAccessToken();
     });
@@ -129,6 +139,7 @@ const Auth = (() => {
     const response = await fetch("https://openidconnect.googleapis.com/v1/userinfo", {
       headers: { Authorization: `Bearer ${token}` },
     });
+    if (!response.ok) throw new Error("google sign-in expired. sign in again");
     return (await response.json()).email;
   }
 
@@ -165,6 +176,7 @@ const Auth = (() => {
     try {
       grant = await requestGrant(email, "");
     } catch (err) {
+      if (err.cancelled) throw err;
       throw new Error(`could not refresh your google sign-in (${err.message}). press sign in with google to continue`);
     }
     if ((await emailOf(grant.token)) !== email) throw new Error("signed in as a different account. use logout to switch accounts");
@@ -220,7 +232,7 @@ const Keep = (() => {
   function mode() {
     try {
       const saved = localStorage.getItem(MODE);
-      return MODES.includes(saved) ? saved : "30";
+      return MODES.includes(saved) ? saved : "tab";
     } catch (err) {
       return "off";
     }

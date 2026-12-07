@@ -149,9 +149,6 @@ class Vault:
         self.trash = snapshot.trash
         self.settings = snapshot.settings
 
-    def change_password(self, new_password):
-        self.header = Header.new(new_password, self.master_key, self.settings["kdf"])
-
     def seal(self, revision):
         contents = json.dumps({
             "revision": revision,

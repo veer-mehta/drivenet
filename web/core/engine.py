@@ -7,9 +7,8 @@ from . import fs_tree
 from .blockcrypt import PLAIN, SCHEME, BlockError, new_file_id
 from .vault import VaultLocked
 
-LEGACY_BLOCK_SIZE = 5 * 1024 * 1024
-CHECKPOINT_BLOCKS = 8
-CHECKPOINT_SECONDS = 6
+CHECKPOINT_BLOCKS = 64
+CHECKPOINT_SECONDS = 30
 
 
 class StorageError(Exception):
@@ -17,7 +16,7 @@ class StorageError(Exception):
 
 
 def block_name(owner, idx):
-    return f"{owner['fid']}.{idx}" if owner.get("fid") else f"{owner['name']}.chunk{idx}"
+    return f"{owner['fid']}.{idx}"
 
 
 async def _resolve(value):
@@ -195,10 +194,7 @@ class Engine:
         node = self._get_file(remote_path)
         chunks = node["chunks"]
         total = len(chunks)
-        scheme = node.get("cipher")
-        fid = node.get("fid")
-        encrypted = node.get("encrypted", True)
-        block_size = node.get("block_size", LEGACY_BLOCK_SIZE)
+        block_size = node["block_size"]
         start = max(0, min(start, total))
         skipped = min(node.get("size", 0), start * block_size)
         written = [0]
@@ -207,24 +203,12 @@ class Engine:
         done = start
         flush_lock = asyncio.Lock()
 
-        def decode(idx, raw):
-            try:
-                if scheme == PLAIN:
-                    if hashlib.sha256(raw).hexdigest() != node["hashes"][idx]:
-                        raise BlockError("hash mismatch")
-                    return raw
-                if scheme == SCHEME:
-                    return self.vault.cipher.open(fid, idx, total, raw)
-                return self.vault.cipher.open_legacy(raw) if encrypted else raw
-            except BlockError:
-                raise StorageError(f"block {idx + 1} of {remote_path} failed its integrity check") from None
-
         async def fetch_block(idx):
             nonlocal next_to_write, done
             drive_id, account = chunks[idx]
             async with self._limit(account):
                 raw = await self.transport.download(account, drive_id)
-            data = decode(idx, raw)
+            data = self._decode(node, idx, raw, remote_path)
             async with flush_lock:
                 ready[idx] = data
                 while next_to_write in ready:
@@ -247,6 +231,77 @@ class Engine:
         if written[0] != node.get("size", written[0] + skipped) - skipped:
             raise StorageError(f"{remote_path} came back {written[0] + skipped} bytes, expected {node['size']}")
 
+    def _decode(self, node, idx, raw, label="this file"):
+        scheme = node.get("cipher")
+        try:
+            if scheme == PLAIN:
+                if hashlib.sha256(raw).hexdigest() != node["hashes"][idx]:
+                    raise BlockError("hash mismatch")
+                return raw
+            if scheme == SCHEME:
+                return self.vault.cipher.open(node.get("fid"), idx, len(node["chunks"]), raw)
+            raise BlockError("unsupported format")
+        except BlockError:
+            raise StorageError(f"block {idx + 1} of {label} failed its integrity check") from None
+
+    async def verify(self, deep=False, progress=None):
+        accounts = list(self.vault.accounts)
+        listings = await asyncio.gather(*(self.transport.list_chunks(a) for a in accounts), return_exceptions=True)
+        listed = {a: set(ids) for a, ids in zip(accounts, listings) if not isinstance(ids, BaseException)}
+        unreachable = [a for a in accounts if a not in listed]
+        problems, jobs, checked = {}, [], 0
+        for path, node in fs_tree.iter_files(self.fs["root"]):
+            for idx, (drive_id, account) in enumerate(node["chunks"]):
+                if account not in listed:
+                    continue
+                checked += 1
+                if drive_id not in listed[account]:
+                    problems.setdefault(path, {"missing": [], "damaged": []})["missing"].append(idx + 1)
+                elif deep:
+                    jobs.append((path, node, idx, drive_id, account))
+        done = 0
+
+        async def inspect_block(job):
+            nonlocal done
+            path, node, idx, drive_id, account = job
+            try:
+                async with self._limit(account):
+                    raw = await self.transport.download(account, drive_id)
+                self._decode(node, idx, raw)
+            except StorageError:
+                problems.setdefault(path, {"missing": [], "damaged": []})["damaged"].append(idx + 1)
+            except Exception:
+                problems.setdefault(path, {"missing": [], "damaged": []})["missing"].append(idx + 1)
+            done += 1
+            if progress:
+                progress(done, len(jobs), idx)
+
+        await asyncio.gather(*(inspect_block(job) for job in jobs))
+        return {
+            "checked": checked,
+            "deep": bool(deep),
+            "unreachable": unreachable,
+            "problems": [{"path": p, **{k: sorted(v) for k, v in found.items()}} for p, found in sorted(problems.items())],
+        }
+
+    def lose_account(self, account):
+        lost, survivors, own = [], [], []
+        for path, node in list(fs_tree.iter_files(self.fs["root"])):
+            if any(owner == account for _, owner in node["chunks"]):
+                fs_tree.remove_node(self.fs, path)
+                lost.append(path)
+                for chunk in node["chunks"]:
+                    (own if chunk[1] == account else survivors).append(chunk)
+        for path, entry in list(self.vault.pending.items()):
+            if any(owner == account for _, owner in entry["done"].values()):
+                del self.vault.pending[path]
+                lost.append(path)
+                for chunk in entry["done"].values():
+                    (own if chunk[1] == account else survivors).append(chunk)
+        own += [chunk for chunk in self.vault.trash if chunk[1] == account]
+        self.vault.trash = [chunk for chunk in self.vault.trash if chunk[1] != account] + survivors
+        return lost, own
+
     async def _purge(self, chunks, progress=None):
         total = len(chunks)
         done = 0
@@ -265,8 +320,8 @@ class Engine:
         self.vault.trash = [c for c in self.vault.trash if c not in gone]
         return total - len(gone)
 
-    async def sweep(self):
-        return await self._purge(list(self.vault.trash))
+    async def sweep(self, extra=()):
+        return await self._purge(list(self.vault.trash) + list(extra))
 
     async def _retire(self, chunks, restore):
         self.vault.trash.extend(chunks)
@@ -320,40 +375,25 @@ class Engine:
         await self._retire(chunks, lambda: self.vault.pending.__setitem__(remote_path, entry))
         await self._purge(chunks)
 
-    async def migrate(self, account, remaining, progress=None):
-        jobs, touched = [], []
-        for _, node in fs_tree.iter_files(self.fs["root"]):
-            allowed = [a for a in node.get("accounts", []) if a in remaining] or list(remaining)
-            moving = [i for i, (_, owner) in enumerate(node["chunks"]) if owner == account]
-            jobs += [(node["chunks"], i, block_name(node, i), i, allowed) for i in moving]
-            if moving:
-                touched.append((node, allowed))
-        for entry in self.vault.pending.values():
-            allowed = [a for a in entry.get("accounts", []) if a in remaining] or list(remaining)
-            entry["accounts"] = allowed
-            jobs += [
-                (entry["done"], key, block_name(entry, key), int(key), allowed)
-                for key, (_, owner) in list(entry["done"].items()) if owner == account
-            ]
+    async def _move_blocks(self, jobs, progress=None):
         total, finished = len(jobs), 0
 
-        async def move(n, job):
+        async def move(job):
             nonlocal finished
-            slot, key, name, idx, allowed = job
+            slot, key, name, idx, source, target = job
             old_id = slot[key][0]
-            target = allowed[n % len(allowed)]
-            async with self._limit(account):
-                raw = await self.transport.download(account, old_id)
+            async with self._limit(source):
+                raw = await self.transport.download(source, old_id)
             async with self._limit(target):
                 new_id = await self.transport.upload(target, name, raw, {"type": "chunk", "order": str(idx)})
             slot[key] = [new_id, target]
-            self.vault.trash.append([old_id, account])
+            self.vault.trash.append([old_id, source])
             finished += 1
             if progress:
                 progress(finished, total, idx)
             await self._checkpoint()
 
-        tasks = [asyncio.ensure_future(move(n, job)) for n, job in enumerate(jobs)]
+        tasks = [asyncio.ensure_future(move(job)) for job in jobs]
         try:
             await asyncio.gather(*tasks)
         except BaseException as error:
@@ -367,8 +407,99 @@ class Engine:
             if isinstance(error, VaultLocked) or not isinstance(error, Exception):
                 raise
             raise StorageError(f"moved {finished} of {total} blocks, then stopped ({error}). try again to continue") from error
+        return total
+
+    async def migrate(self, account, remaining, progress=None):
+        jobs, touched = [], []
+        for _, node in fs_tree.iter_files(self.fs["root"]):
+            allowed = [a for a in node.get("accounts", []) if a in remaining] or list(remaining)
+            moving = [i for i, (_, owner) in enumerate(node["chunks"]) if owner == account]
+            for i in moving:
+                jobs.append((node["chunks"], i, block_name(node, i), i, account, allowed[len(jobs) % len(allowed)]))
+            if moving:
+                touched.append((node, allowed))
+        for entry in self.vault.pending.values():
+            allowed = [a for a in entry.get("accounts", []) if a in remaining] or list(remaining)
+            entry["accounts"] = allowed
+            for key, (_, owner) in list(entry["done"].items()):
+                if owner == account:
+                    jobs.append((entry["done"], key, block_name(entry, key), int(key), account, allowed[len(jobs) % len(allowed)]))
+        total = await self._move_blocks(jobs, progress)
         for node, allowed in touched:
             node["accounts"] = allowed
+        await self._save()
+        return total
+
+    def _unfinished_under(self, path):
+        return any(p == path or p.startswith(path + "/") for p in self.vault.pending)
+
+    async def relink(self, pairs):
+        pairs = [(fs_tree.normalize(src), fs_tree.normalize(dst)) for src, dst in pairs]
+        pairs = [(src, dst) for src, dst in pairs if src != dst]
+        taken = set()
+        for src, dst in pairs:
+            if src == "/" or dst == "/":
+                raise StorageError("the root folder cannot be renamed or moved")
+            if fs_tree.get_node(self.fs, src) is None:
+                raise StorageError(f"not found: {src}")
+            if dst.startswith(src + "/"):
+                raise StorageError("a folder cannot be moved into itself")
+            if dst in taken or fs_tree.get_node(self.fs, dst) is not None or self._unfinished_under(dst):
+                raise StorageError(f"{dst} already exists")
+            if self._unfinished_under(src):
+                raise StorageError(f"finish or discard the unfinished upload in {src} first")
+            fs_tree.check_parents(self.fs, dst)
+            taken.add(dst)
+        applied = []
+        for src, dst in pairs:
+            node = fs_tree.remove_node(self.fs, src)
+            fs_tree.add_file(self.fs, dst, node)
+            old = node.get("name")
+            if old is not None:
+                node["name"] = dst.rsplit("/", 1)[1]
+            applied.append((src, dst, node, old))
+        try:
+            await self._save()
+        except BaseException:
+            for src, dst, node, old in reversed(applied):
+                fs_tree.remove_node(self.fs, dst)
+                fs_tree.add_file(self.fs, src, node)
+                if old is not None:
+                    node["name"] = old
+            raise
+
+    async def make_folder(self, remote_path):
+        remote_path = fs_tree.normalize(remote_path)
+        if remote_path == "/" or fs_tree.get_node(self.fs, remote_path) is not None or self._unfinished_under(remote_path):
+            raise StorageError(f"{remote_path} already exists")
+        fs_tree.check_parents(self.fs, remote_path)
+        fs_tree.add_file(self.fs, remote_path, {"type": "dir", "children": {}})
+        try:
+            await self._save()
+        except BaseException:
+            fs_tree.remove_node(self.fs, remote_path)
+            raise
+
+    async def relocate(self, remote_paths, targets, progress=None):
+        targets = list(targets)
+        nodes = []
+        for path in remote_paths:
+            path = fs_tree.normalize(path)
+            node = fs_tree.get_node(self.fs, path)
+            if node is None:
+                raise StorageError(f"not found: {path}")
+            nodes += [node] if node.get("type") == "file" else [file for _, file in fs_tree.iter_files(node, path)]
+        jobs = []
+        for node in nodes:
+            load = {t: sum(1 for _, owner in node["chunks"] if owner == t) for t in targets}
+            for i, (_, owner) in enumerate(node["chunks"]):
+                if owner not in load:
+                    target = min(targets, key=load.__getitem__)
+                    load[target] += 1
+                    jobs.append((node["chunks"], i, block_name(node, i), i, owner, target))
+        total = await self._move_blocks(jobs, progress)
+        for node in nodes:
+            node["accounts"] = list(targets)
         await self._save()
         return total
 

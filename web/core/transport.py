@@ -33,3 +33,7 @@ class DriveTransport(ABC):
     @abstractmethod
     async def list_chunks(self, account):
         pass
+
+    @abstractmethod
+    async def quota(self, account):
+        pass

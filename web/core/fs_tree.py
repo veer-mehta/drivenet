@@ -4,7 +4,7 @@ from .blockcrypt import PLAIN
 
 
 def is_encrypted(node):
-    return node.get("cipher") != PLAIN and node.get("encrypted", True)
+    return node.get("cipher") != PLAIN
 
 
 def new_fs():

@@ -88,6 +88,11 @@ class FetchTransport(DriveTransport):
     async def delete(self, account, drive_id):
         await self.api.call(account, "DELETE", f"/drive/v3/files/{quote(drive_id)}", accept=(200, 204, 404))
 
+    async def quota(self, account):
+        _, raw = await self.api.call(account, "GET", "/drive/v3/about", {"fields": "storageQuota(limit,usage)"})
+        found = json.loads(raw).get("storageQuota", {})
+        return {"used": int(found.get("usage", 0)), "limit": int(found["limit"]) if found.get("limit") else None}
+
     async def list_chunks(self, account):
         ids, token = [], None
         while True:
