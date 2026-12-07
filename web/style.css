@@ -403,3 +403,12 @@ body.busy .btn { pointer-events: none; opacity: 0.5; }
 input.rename { flex: 1; min-width: 0; height: 28px; padding: 0 8px; color: var(--hi); background: var(--raise); border: 1px solid var(--dim); border-radius: var(--r); }
 .row.drop-on, .folder.drop-on { background: #29292e; outline: 1px dashed var(--dim); outline-offset: -1px; }
 .drive-pick:disabled { opacity: 0.35; cursor: default; }
+
+a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+.legal { width: min(720px, 100%); margin: 0 auto; padding: 48px 24px 96px; }
+.legal h1 { margin: 24px 0 4px; font-size: var(--hero); color: var(--hi); }
+.legal h2 { margin: 32px 0 8px; font-size: var(--body); color: var(--hi); }
+.legal p, .legal li { margin: 0 0 12px; line-height: 1.7; }
+.legal ul { margin: 0; padding-left: 20px; }
+.legal code { color: var(--hi); }
+.legal-links { margin-top: 12px; }

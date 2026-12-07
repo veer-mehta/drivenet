@@ -70,3 +70,7 @@ storage_manager.py    connects the command line tool to the engine
 account_manager.py    browser sign-in for the command line tool
 dev_server.py         local web server
 ```
+
+## License
+
+MIT. See `LICENSE`. The site serves a privacy policy at `/privacy` and terms at `/terms`.

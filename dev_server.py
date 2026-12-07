@@ -46,6 +46,8 @@ class Handler(SimpleHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
+        if self.path in ("/privacy", "/terms"):
+            self.path += ".html"
         super().do_GET()
 
     def log_message(self, *args):
